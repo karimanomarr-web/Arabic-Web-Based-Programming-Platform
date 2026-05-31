@@ -21,19 +21,46 @@ const RUN_SCRIPTS = {
   javascript: 'cd /workspace && node index.js',
   html:       'echo "✓ الملفات في /workspace:" && ls /workspace',
   cpp:        'cd /workspace && g++ main.cpp -o _prog 2>&1 && ./_prog',
-  java:       'cd /workspace && javac Main.java 2>&1 && java -cp /workspace Main',
+  java:       'cd /workspace && javac *.java 2>&1 && java -cp /workspace Main',
+}
+
+function preprocessJavaCode(code) {
+  return code.replace(/\bpublic\s+(class|interface|enum|record)\b/g, '$1')
+}
+
+function getJavaEntryClass(code) {
+  const lines = code.split('\n')
+  let currentClass = 'Main'
+  for (const line of lines) {
+    const m = line.match(/(?:public\s+)?class\s+(\w+)/)
+    if (m) currentClass = m[1]
+    if (/(?:public\s+static|static\s+public)\s+void\s+main/.test(line)) return currentClass
+  }
+  return 'Main'
 }
 
 const IDLE_TTL = 30 * 60   // 30 min in seconds — Redis expires key automatically
 
 /* ── File injection via base64 heredoc (no volume mount) ── */
-function buildScript(files, runScript) {
-  const writes = files.map(({ name, code }) => {
+function buildScript(files, runScript, language) {
+  let effectiveRunScript = runScript
+  const processedFiles = language === 'java'
+    ? files.map(f => {
+        if (f.name === 'Main.java') {
+          const entry = getJavaEntryClass(f.code)
+          effectiveRunScript = `cd /workspace && javac *.java 2>&1 && java -cp /workspace ${entry}`
+          return { ...f, code: preprocessJavaCode(f.code) }
+        }
+        return f
+      })
+    : files
+
+  const writes = processedFiles.map(({ name, code }) => {
     const b64  = Buffer.from(code, 'utf8').toString('base64')
     const safe = path.basename(name).replace(/[^a-zA-Z0-9._-]/g, '_')
     return `base64 -d <<'__B64__' > /workspace/${safe}\n${b64}\n__B64__`
   }).join('\n')
-  return `set -e\nmkdir -p /workspace\n${writes}\n${runScript}`
+  return `set -e\nmkdir -p /workspace\n${writes}\n${effectiveRunScript}`
 }
 
 /* ── Docker availability (checked once per process) ── */
@@ -49,6 +76,8 @@ async function isDockerAvailable() {
 
 /* ── ContainerManager ───────────────────────────────── */
 class ContainerManager {
+
+  _processes = new Map()   // key → running docker process (for stdin)
 
   containerKey(userId, projectId, language) {
     return `${userId || 'anon'}:${projectId || 'scratch'}:${language}`
@@ -90,19 +119,30 @@ class ContainerManager {
   }
 
   /* Execute code inside existing container */
-  exec(id, files, language, onLine, onDone, onError) {
-    const script = buildScript(files, RUN_SCRIPTS[language])
+  exec(id, key, files, language, onLine, onDone, onError) {
+    const script = buildScript(files, RUN_SCRIPTS[language], language)
     const docker = spawn('docker', ['exec', '-i', id, 'sh', '-c', script])
+
+    if (key) this._processes.set(key, docker)
+    const cleanup = () => { if (key) this._processes.delete(key) }
 
     const timer = setTimeout(() => {
       docker.kill('SIGKILL')
+      cleanup()
       onError('⏱ انتهت مهلة التنفيذ (٣٠ ثانية)')
     }, 30_000)
 
     docker.stdout.on('data', d => onLine({ text: d.toString(), type: 'output' }))
     docker.stderr.on('data', d => onLine({ text: d.toString(), type: 'error'  }))
-    docker.on('close', code => { clearTimeout(timer); onDone(code ?? 0) })
-    docker.on('error', err  => { clearTimeout(timer); onError(err.message) })
+    docker.on('close', code => { clearTimeout(timer); cleanup(); onDone(code ?? 0) })
+    docker.on('error', err  => { clearTimeout(timer); cleanup(); onError(err.message) })
+  }
+
+  /* Send input to a running process */
+  writeStdin(key, data) {
+    const proc = this._processes.get(key)
+    if (!proc || !proc.stdin.writable) return false
+    try { proc.stdin.write(data); return true } catch { return false }
   }
 
   /* Install a package (temporarily enables network) */

@@ -1,5 +1,13 @@
 const { manager, isDockerAvailable } = require('../services/containerManager')
 
+// GUI libraries that require a display — not supported in headless Docker
+const GUI_LIBS = ['tkinter', 'wx', 'PyQt4', 'PyQt5', 'PyQt6', 'PySide2', 'PySide6', 'kivy', 'pyglet']
+
+function detectUnsupportedLibs(files) {
+  const code = files.map(f => f.code).join('\n')
+  return GUI_LIBS.find(lib => new RegExp(`(?:import|from)\\s+${lib}\\b`).test(code))
+}
+
 /* GET /api/runner/status */
 const status = async (req, res) => {
   const docker = await isDockerAvailable()
@@ -28,12 +36,24 @@ const execute = async (req, res) => {
   const userId  = req.user?.id || 'anon'
   const key     = manager.containerKey(userId, projectId, language)
 
+  // Reject GUI libraries before touching Docker
+  if (language === 'python') {
+    const guiLib = detectUnsupportedLibs(files)
+    if (guiLib) {
+      send({ line: { type: 'error',   text: `❌ مكتبة ${guiLib} تحتاج واجهة رسومية (GUI) غير مدعومة` } })
+      send({ line: { type: 'info',    text: '💡 البدائل المدعومة: matplotlib للرسوم، turtle غير مدعوم، أو اكتب كود بدون واجهة رسومية' } })
+      send({ done: true, exitCode: 0 })
+      res.end()
+      return
+    }
+  }
+
   try {
     const containerId = await manager.getOrCreate(key, language)
     send({ status: 'running', containerId: containerId.slice(0, 12) })
 
     manager.exec(
-      containerId, files, language,
+      containerId, key, files, language,
       (line) => send({ line }),
       (code) => { send({ done: true, exitCode: code }); res.end() },
       (err)  => { send({ error: err });                  res.end() },
@@ -77,6 +97,19 @@ const install = async (req, res) => {
   }
 }
 
+/* POST /api/runner/stdin
+   Body: { projectId, language, data } */
+const stdin = async (req, res) => {
+  const { projectId, language, data } = req.body
+  if (data === undefined || data === null)
+    return res.status(400).json({ success: false, message: 'data مطلوب' })
+
+  const userId = req.user?.id || 'anon'
+  const key    = manager.containerKey(userId, projectId, language)
+  const ok     = manager.writeStdin(key, data)
+  res.json({ success: ok })
+}
+
 /* DELETE /api/runner/stop
    Body: { projectId, language } */
 const stop = async (req, res) => {
@@ -94,4 +127,4 @@ const containerInfo = (req, res) => {
   res.json({ success: true, container: info })
 }
 
-module.exports = { status, execute, install, stop, containerInfo }
+module.exports = { status, execute, stdin, install, stop, containerInfo }

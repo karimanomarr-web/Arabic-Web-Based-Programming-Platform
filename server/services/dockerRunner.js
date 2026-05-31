@@ -14,25 +14,46 @@ const RUN_SCRIPTS = {
   javascript: 'cd /workspace && node index.js',
   html:       'echo "✓ الملفات في /workspace:" && ls /workspace',
   cpp:        'cd /workspace && g++ main.cpp -o _prog 2>&1 && ./_prog',
-  java:       'cd /workspace && javac Main.java 2>&1 && java -cp /workspace Main',
+  java:       'cd /workspace && javac *.java 2>&1 && java -cp /workspace Main',
 }
 
-/**
- * Build a self-contained shell script that:
- *  1. Creates /workspace
- *  2. Decodes each file from base64 heredoc → writes to /workspace
- *  3. Runs the language-specific command
- *
- * Using base64 + heredoc avoids ALL volume-mount issues on Windows.
- */
-function buildScript(files, runScript) {
-  const writes = files.map(({ name, code }) => {
+// Strip public from all top-level Java types (file is always Main.java so none can be public)
+function preprocessJavaCode(code) {
+  return code.replace(/\bpublic\s+(class|interface|enum|record)\b/g, '$1')
+}
+
+// Find which class contains the main method
+function getJavaEntryClass(code) {
+  const lines = code.split('\n')
+  let currentClass = 'Main'
+  for (const line of lines) {
+    const m = line.match(/(?:public\s+)?class\s+(\w+)/)
+    if (m) currentClass = m[1]
+    if (/(?:public\s+static|static\s+public)\s+void\s+main/.test(line)) return currentClass
+  }
+  return 'Main'
+}
+
+function buildScript(files, runScript, language) {
+  let effectiveRunScript = runScript
+  const processedFiles = language === 'java'
+    ? files.map(f => {
+        if (f.name === 'Main.java') {
+          const entry = getJavaEntryClass(f.code)
+          effectiveRunScript = `cd /workspace && javac *.java 2>&1 && java -cp /workspace ${entry}`
+          return { ...f, code: preprocessJavaCode(f.code) }
+        }
+        return f
+      })
+    : files
+
+  const writes = processedFiles.map(({ name, code }) => {
     const b64  = Buffer.from(code, 'utf8').toString('base64')
     const safe = path.basename(name).replace(/[^a-zA-Z0-9._-]/g, '_')
     return `base64 -d <<'__B64__' > /workspace/${safe}\n${b64}\n__B64__`
   }).join('\n')
 
-  return `set -e\nmkdir -p /workspace\n${writes}\n${runScript}`
+  return `set -e\nmkdir -p /workspace\n${writes}\n${effectiveRunScript}`
 }
 
 // ── Docker availability (cached per process) ────────
@@ -52,7 +73,7 @@ function runInDocker({ language, files }, onLine, onDone, onError) {
   const runScript = RUN_SCRIPTS[language]
   if (!image || !runScript) { onError(`اللغة غير مدعومة: ${language}`); return }
 
-  const script = buildScript(files, runScript)
+  const script = buildScript(files, runScript, language)
 
   // No -v mount — code is injected inline via the shell script
   const docker = spawn('docker', [

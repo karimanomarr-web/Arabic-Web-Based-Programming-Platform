@@ -215,6 +215,9 @@ export const runnerAPI = {
     await _readSSE(res, onLine, onDone, onError)
   },
 
+  sendStdin: (projectId, language, data) =>
+    api.post('/runner/stdin', { projectId, language, data }),
+
   executeStream: async (language, files, onLine, onDone, onError, projectId = null) => {
     const token = localStorage.getItem('accessToken')
     let res

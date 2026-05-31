@@ -420,6 +420,9 @@ export default function Editor() {
     initProjectId || `ep${Date.now().toString(36)}`
   ).current
 
+  const execLangRef = useRef('python')   // last executed language (for stdin)
+  const stdinRef    = useRef(null)       // terminal input element
+
   // Bootstrap store once on mount (useLayoutEffect = before paint, safe)
   useEffect(() => {
     const initLines = storedProject
@@ -567,6 +570,7 @@ export default function Editor() {
     const execLang = activeLang === 'arabic' ? 'python'
                    : isReactProject           ? 'html'
                    : activeLang
+    execLangRef.current = execLang
     const execCode = activeLang === 'arabic' ? transpileArabic(code) : code
 
     try {
@@ -612,6 +616,18 @@ export default function Editor() {
 
     setRunning(false)
   }, [running, activeLang, code])
+
+  const sendStdin = useCallback(async (e) => {
+    if (e.key !== 'Enter') return
+    const el  = stdinRef.current
+    if (!el) return
+    const val = el.value
+    el.value  = ''
+    setLines(prev => [...prev, { type: 'input', text: val }])
+    try {
+      await runnerAPI.sendStdin(containerProjectId, execLangRef.current, val + '\n')
+    } catch {}
+  }, [containerProjectId])
 
   const handlePublish = useCallback(async () => {
     if (publishStep > 0) return
@@ -1139,6 +1155,21 @@ export default function Editor() {
               ))}
               {running && <span className="terminal-cursor" />}
             </div>
+            {running && (
+              <div className="terminal-input-row">
+                <span style={{ color:'var(--clr-primary)', fontFamily:'var(--font-code)', fontSize:'0.85rem', padding:'0 4px' }}>›</span>
+                <input
+                  ref={stdinRef}
+                  className="terminal-stdin"
+                  placeholder="اكتب هنا واضغط Enter…"
+                  onKeyDown={sendStdin}
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  dir="auto"
+                />
+              </div>
+            )}
           </div>
 
           {/* Status Bar */}

@@ -597,6 +597,18 @@ textarea.input { resize: vertical; }
   background: var(--clr-primary); vertical-align:middle;
   animation:blink 1s step-end infinite; border-radius:1px;
 }
+.terminal-input-row {
+  display:flex; align-items:center; gap:6px;
+  padding:4px 12px; border-top:1px solid rgba(255,255,255,0.05);
+  background: rgba(212,175,55,0.04);
+}
+.terminal-stdin {
+  flex:1; background:transparent; border:none; outline:none;
+  color:var(--clr-primary); font-family:var(--font-code); font-size:0.82rem;
+  caret-color:var(--clr-primary); direction:ltr;
+}
+.terminal-stdin::placeholder { color:var(--clr-text-muted); opacity:0.5; }
+.t-input { color:var(--clr-primary); opacity:0.85; display:block; }
 .status-bar {
   height:22px; background: rgba(212,175,55,0.12);
   border-top: 1px solid rgba(212,175,55,0.15);

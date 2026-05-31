@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 
 const Fi = ({ n, solid, size = 14, color }) => (
   <i className={`fi fi-${solid ? 'ss' : 'rr'}-${n}`}
@@ -29,10 +29,13 @@ function ToastItem({ toast, onDismiss }) {
     const tick = setInterval(() => {
       const pct = Math.max(0, 100 - ((Date.now() - start) / toast.duration) * 100)
       setProgress(pct)
-      if (pct === 0) clearInterval(tick)
+      if (pct === 0) {
+        clearInterval(tick)
+        onDismiss(toast.id)
+      }
     }, 30)
     return () => clearInterval(tick)
-  }, [toast.duration])
+  }, [toast.duration, toast.id, onDismiss])
 
   return (
     <div style={{
@@ -47,7 +50,6 @@ function ToastItem({ toast, onDismiss }) {
       animation: 'toastIn 0.32s cubic-bezier(0,0,0.2,1) both',
     }}>
       <div style={{ display:'flex', alignItems:'center', gap:10, padding:'12px 14px' }}>
-        {/* Icon */}
         <div style={{
           width:28, height:28, borderRadius:'var(--r-sm)',
           background:`${cfg.stripe}18`,
@@ -56,12 +58,10 @@ function ToastItem({ toast, onDismiss }) {
           <Fi n={cfg.icon} solid={cfg.solid} size={15} color={cfg.color} />
         </div>
 
-        {/* Message */}
         <span style={{ flex:1, fontSize:'0.875rem', lineHeight:1.5, color:'var(--clr-text-primary)', fontWeight:500 }}>
           {toast.msg}
         </span>
 
-        {/* Close button */}
         <button
           onClick={() => onDismiss(toast.id)}
           style={{
@@ -78,7 +78,6 @@ function ToastItem({ toast, onDismiss }) {
         </button>
       </div>
 
-      {/* Progress bar */}
       <div style={{ height:2, background:'rgba(255,255,255,0.05)' }}>
         <div style={{
           height:'100%', width:`${progress}%`,
@@ -93,12 +92,18 @@ function ToastItem({ toast, onDismiss }) {
 export default function Toast() {
   const [toasts, setToasts] = useState([])
 
-  _addToast = (toast) => {
-    setToasts(prev => [...prev, toast])
-    setTimeout(() => setToasts(prev => prev.filter(x => x.id !== toast.id)), toast.duration)
-  }
+  const dismiss = useCallback((id) => setToasts(prev => prev.filter(x => x.id !== id)), [])
 
-  const dismiss = (id) => setToasts(prev => prev.filter(x => x.id !== id))
+  useEffect(() => {
+    _addToast = (toast) => {
+      setToasts(prev => {
+        // Don't stack duplicate messages
+        if (prev.some(t => t.msg === toast.msg)) return prev
+        return [...prev, toast]
+      })
+    }
+    return () => { _addToast = null }
+  }, [])
 
   return (
     <>
